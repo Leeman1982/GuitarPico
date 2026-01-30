@@ -1,6 +1,4 @@
-/* dsp.h
-
-*/
+/* dsp.h */
 
 /*
    Copyright (c) 2024 Daniel Marks
@@ -74,7 +72,8 @@ void initialize_sample_circ_buf(void);
 
 void initialize_dsp(void);
 
-typedef enum 
+/* Effect types enum - Ring Mod removed */
+typedef enum
 {
     DSP_TYPE_NONE = 0,
     DSP_TYPE_NOISEGATE,
@@ -93,7 +92,6 @@ typedef enum
     DSP_TYPE_DISTORTION,
     DSP_TYPE_OVERDRIVE,
     DSP_TYPE_COMPRESSOR,
-    DSP_TYPE_RING,
     DSP_TYPE_FLANGER,
     DSP_TYPE_CHORUS,
     DSP_TYPE_PHASER,
@@ -104,6 +102,8 @@ typedef enum
     DSP_TYPE_SINE_SYNTH,
     DSP_TYPE_MAX_ENTRY
 } dsp_unit_type;
+
+/* ---------- Parameter and state structs for each effect ---------- */
 
 typedef struct
 {
@@ -391,6 +391,7 @@ typedef struct
     uint32_t envelope;
 } dsp_type_envelope;
 
+/* Enhanced distortion: multiple clipping modes + tone filter */
 typedef struct
 {
     dsp_unit_type  dut;
@@ -398,6 +399,8 @@ typedef struct
     int32_t gain;
     uint32_t noise_gate;
     uint32_t sample_offset;
+    uint32_t clip_mode;         /* 0=hard clip, 1=soft clip (cubic), 2=tube asymmetric */
+    uint32_t tone_freq;         /* Post-clipping lowpass filter cutoff (100-4000 Hz) */
     uint32_t control_number1;
 } dsp_parm_distortion;
 
@@ -409,6 +412,11 @@ typedef struct
     int32_t high_threshold;
     int32_t offset_value;
     uint32_t pot_value1;
+    /* Tone filter state */
+    uint32_t last_tone_freq;
+    int32_t tone_fb0, tone_fb1;
+    int32_t tone_fa1, tone_fa2;
+    int32_t tone_sly1, tone_sly2, tone_fly1, tone_fly2;
 } dsp_type_distortion;
 
 typedef struct
@@ -457,23 +465,6 @@ typedef struct
     dsp_unit_type  dut;
     uint32_t source_unit;
     uint32_t frequency;
-    uint32_t sine_mix;
-    uint32_t control_number1;
-} dsp_parm_ring;
-
-typedef struct
-{
-    uint32_t sine_counter;
-    uint32_t sine_counter_inc;
-    uint32_t last_frequency;
-    uint32_t pot_value1;
-} dsp_type_ring;
-
-typedef struct
-{
-    dsp_unit_type  dut;
-    uint32_t source_unit;
-    uint32_t frequency;
     uint32_t modulation;
     uint32_t delay_samples;
     uint32_t feedback;
@@ -491,6 +482,7 @@ typedef struct
     uint32_t pot_value2;
 } dsp_type_flange;
 
+/* Enhanced chorus: multi-voice (up to 3 voices with phase offsets) */
 typedef struct
 {
     dsp_unit_type  dut;
@@ -499,13 +491,14 @@ typedef struct
     uint32_t frequency;
     uint32_t modulation;
     uint32_t mixval;
+    uint32_t voices;            /* 1-3 voices */
     uint32_t control_number1;
     uint32_t control_number2;
 } dsp_parm_chorus;
 
 typedef struct
 {
-    uint32_t sine_counter;
+    uint32_t sine_counter[3];   /* One per voice with phase offset */
     uint32_t sine_counter_inc;
     uint32_t last_frequency;
     uint32_t last_modulation;
@@ -585,7 +578,7 @@ typedef struct
     int32_t pitchshift_samples_4096;
     int32_t pitchshift_samples_8192;
     int32_t pitchshift_samples_scale;
-    
+
     int32_t pitchshift_samples;
     int32_t  last_sample;
     uint32_t last_frequency;
@@ -621,7 +614,7 @@ typedef struct
     int32_t whammy_samples_4096;
     int32_t whammy_samples_8192;
     int32_t whammy_samples_scale;
-    
+
     int32_t whammy_samples;
     int32_t  last_sample;
 } dsp_type_whammy;
@@ -640,7 +633,8 @@ typedef struct
     int32_t  sample_avg2;
 } dsp_type_octave;
 
-typedef union 
+/* ---- Effect runtime state union ---- */
+typedef union
 {
     dsp_type_none         dtn;
     dsp_type_sine_synth   dtss;
@@ -660,7 +654,6 @@ typedef union
     dsp_type_distortion   dtdist;
     dsp_type_overdrive    dtovr;
     dsp_type_compressor   dtcomp;
-    dsp_type_ring         dtring;
     dsp_type_flange       dtflng;
     dsp_type_chorus       dtchor;
     dsp_type_phaser       dtphaser;
@@ -670,7 +663,8 @@ typedef union
     dsp_type_octave       dtoct;
 } dsp_unit;
 
-typedef union 
+/* ---- Effect parameter union ---- */
+typedef union
 {
     dsp_parm_none         dtn;
     dsp_parm_sine_synth   dtss;
@@ -690,7 +684,6 @@ typedef union
     dsp_parm_distortion   dtdist;
     dsp_parm_overdrive    dtovr;
     dsp_parm_compressor   dtcomp;
-    dsp_parm_ring         dtring;
     dsp_parm_flange       dtflng;
     dsp_parm_chorus       dtchor;
     dsp_parm_phaser       dtphaser;

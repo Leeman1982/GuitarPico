@@ -1,6 +1,4 @@
-/* ui.c
-
-*/
+/* ui.c */
 
 /*
    Copyright (c) 2021 Daniel Marks
@@ -29,22 +27,26 @@
 #include <stdbool.h>
 #include <math.h>
 #include "guitarpico.h"
-#include "buttons.h"
+#include "keymatrix.h"
 #include "ui.h"
-#include "ssd1306_i2c.h"
+#include "sh1106_i2c.h"
 
 extern void idle_task(void);
 
-#define cleardisplay() ssd1306_Clear_Buffer();
-#define setcursor(x,y) ssd1306_set_cursor(x,y)
-#define cursoronoff(c) ssd1306_set_cursor_onoff(c)
-#define writechar(c) ssd1306_printchar(c)
-#define writestr(s) ssd1306_printstring(s)
-#define readunbounced(c) button_readunbounced(c)
-#define getbuttonpressed(c) button_getpressed(c)
-#define displayrefresh() ssd1306_update()
+/* Display abstraction macros - adapted for SH1106 */
+#define cleardisplay() sh1106_Clear_Buffer()
+#define setcursor(x,y) sh1106_set_cursor(x,y)
+#define cursoronoff(c) sh1106_set_cursor_onoff(c)
+#define writechar(c) sh1106_printchar(c)
+#define writestr(s) sh1106_printstring(s)
+#define displayrefresh() sh1106_update()
+
+/* Input abstraction - adapted for 4x4 keymatrix */
+#define readunbounced(c) keymatrix_read_raw(c)
+#define getbuttonpressed(c) keymatrix_get_pressed(c)
+#define clearbuttons() keymatrix_clear()
+
 #define ui_idle_task() idle_task()
-#define clearbuttons() buttons_clear()
 #define getmillis() (time_us_32() / 1000)
 
 void set_cursor(uint8_t x, uint8_t y)
@@ -127,36 +129,63 @@ void do_show_menu_item(menu_str *menu)
   displayrefresh();
 }
 
+/* Navigation button mappings to 4x4 matrix keys */
 uint8_t button_enter(void)
 {
-  return getbuttonpressed(2);
+  return getbuttonpressed(NAV_ENTER);
 }
 
 uint8_t button_left(void)
 {
-  return getbuttonpressed(4);
+  return getbuttonpressed(NAV_LEFT);
 }
 
 uint8_t button_right(void)
 {
-  return getbuttonpressed(3);
+  return getbuttonpressed(NAV_RIGHT);
 }
 
 uint8_t button_up(void)
 {
-  return getbuttonpressed(0);
+  return getbuttonpressed(NAV_UP);
 }
 
 uint8_t button_down(void)
 {
-  return getbuttonpressed(1);
+  return getbuttonpressed(NAV_DOWN);
+}
+
+uint8_t button_back(void)
+{
+  return getbuttonpressed(NAV_BACK);
+}
+
+uint8_t button_save(void)
+{
+  return getbuttonpressed(NAV_SAVE);
+}
+
+/* Returns preset index 0-3 for keys A-D, or -1 if none pressed */
+int8_t button_preset(void)
+{
+  if (getbuttonpressed(NAV_PRESET_A)) return 0;
+  if (getbuttonpressed(NAV_PRESET_B)) return 1;
+  if (getbuttonpressed(NAV_PRESET_C)) return 2;
+  if (getbuttonpressed(NAV_PRESET_D)) return 3;
+  return -1;
+}
+
+/* Returns digit 0-9 if a digit key is pressed, or -1 */
+int8_t button_digit(void)
+{
+  return keymatrix_get_digit();
 }
 
 void select_item(menu_str *menu, uint8_t item)
-{ 
+{
     uint8_t i = 0;
     for (;;)
-    { 
+    {
       if (menu->items[i] == NULL) break;
       if (i == item)
       {
@@ -171,7 +200,7 @@ void select_item(menu_str *menu, uint8_t item)
 uint8_t do_menu(menu_str *menu)
 {
   ui_idle_task();
-  if (button_left())
+  if (button_left() || button_back())
   {
     clearbuttons();
     return 1;
@@ -191,7 +220,7 @@ uint8_t do_menu(menu_str *menu)
   {
     menu->item++;
     do_show_menu_item(menu);
-  } 
+  }
   return 0;
 }
 
@@ -221,7 +250,7 @@ uint32_t pow10in(uint8_t n)
 
 uint8_t abort_button(void)
 {
-  return readunbounced(4);
+  return readunbounced(NAV_BACK);
 }
 
 void display_clear_row(uint8_t col, uint8_t row, uint8_t len)
@@ -253,7 +282,7 @@ void scroll_number_key(scroll_number_dat *snd)
   {
     snd->entered = 1;
     return;
-  } else if (button_left())
+  } else if (button_left() || button_back())
   {
     if (snd->position > 0)
       snd->position--;
@@ -286,7 +315,26 @@ void scroll_number_key(scroll_number_dat *snd)
       snd->n -= p10;
       snd->changed = 1;
     }
-  } else redraw = 0;
+  } else {
+    /* Check for direct digit entry from keypad */
+    int8_t digit = button_digit();
+    if (digit >= 0)
+    {
+      /* Replace the digit at current position */
+      uint32_t p10 = pow10in(snd->digits - snd->position - 1);
+      uint32_t cur_digit = (snd->n / p10) % 10;
+      uint32_t new_n = snd->n - cur_digit * p10 + digit * p10;
+      if (new_n >= snd->minimum_number && new_n <= snd->maximum_number)
+      {
+        snd->n = new_n;
+        snd->changed = 1;
+      }
+      if (snd->position < (snd->digits - 1))
+        snd->position++;
+    } else {
+      redraw = 0;
+    }
+  }
   if (redraw)
     scroll_number_redraw(snd);
 }
@@ -349,11 +397,11 @@ void scroll_alpha_key(scroll_alpha_dat *sad)
   setcursor(sad->col + sad->cursorpos, sad->row);
   ui_idle_task();
   if (button_enter())
-  { 
+  {
     sad->entered = 1;
     redraw = 1;
     return;
-  } else if (button_left())
+  } else if (button_left() || button_back())
   {
     redraw = 1;
     if (sad->position > 0)
@@ -390,7 +438,7 @@ void scroll_alpha_key(scroll_alpha_dat *sad)
       sad->changed = 1;
       redraw = 1;
     }
-  } 
+  }
   if (redraw)
     scroll_alpha_redraw(sad);
 }
@@ -425,13 +473,13 @@ bool show_lr(uint8_t row, const char *message, const char *message_2)
       cur_msg = !cur_msg;
     }
     ui_idle_task();
-    if (button_left())
+    if (button_left() || button_back())
     {
       display_clear_row(0,row,16);
       clearbuttons();
       return false;
     }
-    if (button_right())
+    if (button_right() || button_enter())
     {
       display_clear_row(0,row,16);
       clearbuttons();
@@ -484,7 +532,7 @@ void scroll_readout_key(scroll_readout_dat *srd)
   setcursor(srd->col, srd->row);
   displayrefresh();
   ui_idle_task();
-  if (button_left())
+  if (button_left() || button_back())
   {
     if (srd->position > 0)
     {

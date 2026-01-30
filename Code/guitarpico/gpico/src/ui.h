@@ -1,6 +1,4 @@
-/* ui.h
-
-*/
+/* ui.h */
 
 /*
    Copyright (c) 2021 Daniel Marks
@@ -89,6 +87,7 @@ void write_str(uint8_t col, uint8_t row, const char *str);
 void write_str_with_spaces(uint8_t col, uint8_t row, const char *str, uint8_t len);
 void write_num(uint32_t n, uint8_t digits, uint8_t decs);
 void clear_display(void);
+void select_item(menu_str *menu, uint8_t item);
 
 void scroll_number_stop(scroll_number_dat *snd);
 void scroll_number_start(scroll_number_dat *snd);
@@ -120,6 +119,12 @@ uint8_t button_up(void);
 uint8_t button_down(void);
 void button_clear(void);
 void display_refresh(void);
+
+/* Additional navigation functions for 4x4 matrix */
+uint8_t button_back(void);
+uint8_t button_save(void);
+int8_t  button_preset(void);     /* Returns 0-3 for A-D, or -1 */
+int8_t  button_digit(void);      /* Returns 0-9, or -1 */
 
 void scroll_readout_initialize(scroll_readout_dat *srd);
 void scroll_readout_add_character(scroll_readout_dat *srd, uint8_t ch);
