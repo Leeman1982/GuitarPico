@@ -1,6 +1,4 @@
-/* guitarpico.h
-
-*/
+/* guitarpico.h */
 
 /*
    Copyright (c) 2024 Daniel Marks
@@ -39,6 +37,7 @@
 
 #define DMB() __dmb()
 
+/* DAC output (PWM weighted) */
 #define DAC_PWM_B3 15
 #define DAC_PWM_B2 14
 #define DAC_PWM_B1 13
@@ -46,21 +45,35 @@
 
 #define DAC_PWM_WRAP_VALUE 0x400
 
+/* ADC inputs */
 #define ADC_AUDIO_IN 26
 #define ADC_CONTROL_IN 27
 #define ADC_MAX_VALUE 4096
 #define ADC_PREC_VALUE 16384
 
+/* ADC mux select lines */
 #define GPIO_ADC_SEL0 16
 #define GPIO_ADC_SEL1 17
 #define GPIO_ADC_SEL2 18
 
-#define GPIO_BUTTON1 19
-#define GPIO_BUTTON2 20
-#define GPIO_BUTTON3 21
-#define GPIO_BUTTON4 22
-#define GPIO_BUTTON5 28
+/* 4x4 Matrix Keyboard GPIO assignments
+   Module connector: R4,R3,R2,R1,C4,C3,C2,C1,SDA,SCL,VCC,GND
+   Row pins driven as active-low outputs
+   Column pins read as inputs with pull-ups */
+#define GPIO_MATRIX_ROW0 19
+#define GPIO_MATRIX_ROW1 20
+#define GPIO_MATRIX_ROW2 21
+#define GPIO_MATRIX_ROW3 22
+#define GPIO_MATRIX_COL0 2
+#define GPIO_MATRIX_COL1 3
+#define GPIO_MATRIX_COL2 4
+#define GPIO_MATRIX_COL3 5
 
+/* I2C pins for 1.3" SH1106 OLED (on module connector) */
+#define GPIO_I2C_SDA 10
+#define GPIO_I2C_SCL 11
+
+/* System constants */
 #define GUITARPICO_SAMPLERATE 25000u
 #define POT_MAX_VALUE 16384u
 

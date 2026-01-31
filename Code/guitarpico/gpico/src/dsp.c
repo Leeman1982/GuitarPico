@@ -785,7 +785,7 @@ int32_t dsp_type_process_distortion(int32_t sample, dsp_parm *dp, dsp_unit *du)
     if (abs(new_input - du->dtdist.pot_value1) >= POTENTIOMETER_VALUE_SENSITIVITY)
     {
         du->dtdist.pot_value1 = new_input;
-        dp->dtdist.gain = (new_input * 256) / POT_MAX_VALUE; 
+        dp->dtdist.gain = (new_input * 256) / POT_MAX_VALUE;
     }
     if (dp->dtdist.noise_gate != du->dtdist.last_noise_gate)
     {
@@ -798,25 +798,113 @@ int32_t dsp_type_process_distortion(int32_t sample, dsp_parm *dp, dsp_unit *du)
         du->dtdist.last_sample_offset = dp->dtdist.sample_offset;
         du->dtdist.offset_value = ((int32_t)du->dtdist.last_sample_offset)*(ADC_PREC_VALUE/256);
     }
+    /* Recalculate tone filter coefficients if frequency changed */
+    if (dp->dtdist.tone_freq != du->dtdist.last_tone_freq)
+    {
+        du->dtdist.last_tone_freq = dp->dtdist.tone_freq;
+        if (du->dtdist.last_tone_freq > 0)
+        {
+            float w0 = nyquist_fraction_omega(du->dtdist.last_tone_freq);
+            float c0 = cosf(w0);
+            float a = sinf(w0) / 1.4142f; /* Q ~= 0.707 for smooth rolloff */
+            float bfpa0 = 1.0f / (1.0f + a);
+            du->dtdist.tone_fb1 = float_to_sampled_int((1.0f - c0) * bfpa0);
+            du->dtdist.tone_fb0 = float_to_sampled_int(0.5f * (1.0f - c0) * bfpa0);
+            du->dtdist.tone_fa1 = float_to_sampled_int(-2.0f * c0 * bfpa0);
+            du->dtdist.tone_fa2 = float_to_sampled_int((1.0f - a) * bfpa0);
+        }
+    }
+
+    /* Noise gate */
     if ((sample > du->dtdist.low_threshold) && (sample < du->dtdist.high_threshold))
         sample = 0;
-    sample = ((sample+du->dtdist.offset_value) * (dp->dtdist.gain + 32)) / 32;
-    if (sample > (ADC_PREC_VALUE/2-1)) sample=ADC_PREC_VALUE/2-1;
-    if (sample < (-ADC_PREC_VALUE/2)) sample=-ADC_PREC_VALUE/2;
+
+    /* Apply gain */
+    sample = ((sample + du->dtdist.offset_value) * (dp->dtdist.gain + 32)) / 32;
+
+    /* Clipping based on clip_mode */
+    switch (dp->dtdist.clip_mode)
+    {
+        default:
+        case 0: /* Hard clip */
+            if (sample > (ADC_PREC_VALUE/2-1)) sample = ADC_PREC_VALUE/2-1;
+            if (sample < (-ADC_PREC_VALUE/2)) sample = -ADC_PREC_VALUE/2;
+            break;
+        case 1: /* Soft cubic clip */
+        {
+            int32_t limit = ADC_PREC_VALUE / 2;
+            if (sample > limit) sample = limit - 1;
+            else if (sample < -limit) sample = -limit;
+            else
+            {
+                /* cubic soft clip: y = x - x^3/3 (normalized) */
+                int32_t norm = (sample * QUANTIZATION_MAX) / limit;
+                int32_t norm3 = (norm * norm / QUANTIZATION_MAX) * norm / QUANTIZATION_MAX;
+                sample = ((norm - norm3 / 3) * limit) / QUANTIZATION_MAX;
+            }
+            break;
+        }
+        case 2: /* Tube asymmetric clip */
+        {
+            int32_t limit = ADC_PREC_VALUE / 2;
+            if (sample >= 0)
+            {
+                /* Softer positive clip (tube saturation) */
+                if (sample > limit) sample = limit - 1;
+                else
+                {
+                    int32_t norm = (sample * QUANTIZATION_MAX) / limit;
+                    int32_t norm2 = norm * norm / QUANTIZATION_MAX;
+                    sample = ((2 * norm - norm2) * limit) / (2 * QUANTIZATION_MAX);
+                }
+            }
+            else
+            {
+                /* Harder negative clip */
+                if (sample < -limit) sample = -limit;
+                else
+                {
+                    int32_t norm = (-sample * QUANTIZATION_MAX) / limit;
+                    int32_t norm3 = (norm * norm / QUANTIZATION_MAX) * norm / QUANTIZATION_MAX;
+                    sample = -(((norm + norm3 / 2) * limit) / QUANTIZATION_MAX);
+                    if (sample < -limit) sample = -limit;
+                }
+            }
+            break;
+        }
+    }
+
+    /* Post-clipping tone filter (lowpass) */
+    if (du->dtdist.last_tone_freq > 0)
+    {
+        int32_t filtout = ((int32_t)du->dtdist.tone_fb0) * ((int32_t)sample + (int32_t)du->dtdist.tone_sly2)
+                        + ((int32_t)du->dtdist.tone_fb1) * ((int32_t)du->dtdist.tone_sly1)
+                        - ((int32_t)du->dtdist.tone_fa1) * ((int32_t)du->dtdist.tone_fly1)
+                        - ((int32_t)du->dtdist.tone_fa2) * ((int32_t)du->dtdist.tone_fly2);
+        filtout = fractional_int_remove_offset(filtout);
+        du->dtdist.tone_sly2 = du->dtdist.tone_sly1;
+        du->dtdist.tone_sly1 = sample;
+        du->dtdist.tone_fly2 = du->dtdist.tone_fly1;
+        du->dtdist.tone_fly1 = filtout;
+        sample = filtout;
+    }
+
     return sample;
 }
 
-const dsp_parm_configuration_entry dsp_parm_configuration_entry_distortion[] = 
+const dsp_parm_configuration_entry dsp_parm_configuration_entry_distortion[] =
 {
     { "Gain",         offsetof(dsp_parm_distortion,gain),                    4, 3, 1, 255, NULL },
     { "NoiseGate",    offsetof(dsp_parm_distortion,noise_gate),              4, 3, 0, 255, NULL },
     { "Offset",       offsetof(dsp_parm_distortion,sample_offset),           4, 3, 0, 255, NULL },
+    { "ClipMode",     offsetof(dsp_parm_distortion,clip_mode),               4, 1, 0, 2, NULL },
+    { "ToneFreq",     offsetof(dsp_parm_distortion,tone_freq),               4, 4, 0, 4000, NULL },
     { "GainCntrl",    offsetof(dsp_parm_distortion,control_number1),         4, 2, 0, POTENTIOMETER_MAX, "DistGain" },
     { "SourceUnit",   offsetof(dsp_parm_distortion,source_unit),             4, 2, 1, MAX_DSP_UNITS, NULL },
     { NULL, 0, 4, 0, 0,   1, NULL    }
 };
 
-const dsp_parm_distortion dsp_parm_distortion_default = { 0, 0, 128, 0, 0, 0 };
+const dsp_parm_distortion dsp_parm_distortion_default = { 0, 0, 128, 0, 0, 0, 2000, 0 };
 
 /************************************DSP_TYPE_OVERDRIVE*************************************/
 
@@ -926,46 +1014,6 @@ const dsp_parm_configuration_entry dsp_parm_configuration_entry_compressor[] =
 
 const dsp_parm_compressor dsp_parm_compressor_default = { 0, 0, 40, 400, 200, 3000, 0, 0 };
 
-/************************************DSP_TYPE_RING*************************************/
-
-int32_t dsp_type_process_ring(int32_t sample, dsp_parm *dp, dsp_unit *du)
-{
-    uint32_t new_input = read_potentiometer_value(dp->dtring.control_number1);
-    if (abs(new_input - du->dtring.pot_value1) >= POTENTIOMETER_VALUE_SENSITIVITY)
-    {
-        du->dtring.pot_value1 = new_input;
-        dp->dtring.frequency = 1 + new_input/(POT_MAX_VALUE/256);
-    }
-    if (dp->dtring.frequency != du->dtring.last_frequency)
-    {
-        du->dtring.last_frequency = dp->dtring.frequency;
-        du->dtring.sine_counter_inc = du->dtring.last_frequency;
-    }
-
-    du->dtring.sine_counter += du->dtring.sine_counter_inc;
-    int32_t sine_val = sine_wave_table((du->dtring.sine_counter & 0xFFFF00) / (0xFFFF0 / WAVETABLES_LENGTH));
-    if (!dp->dtring.sine_mix)
-    {
-        sine_val *= 4;
-        if (sine_val >= (QUANTIZATION_MAX-1)) sine_val = QUANTIZATION_MAX - 1;
-        if (sine_val < (-QUANTIZATION_MAX)) sine_val = -QUANTIZATION_MAX;
-    }
-    sample = fractional_int_remove_offset(sample * sine_val);
-    return sample;
-}
-
-const dsp_parm_configuration_entry dsp_parm_configuration_entry_ring[] = 
-{
-    { "Speed",        offsetof(dsp_parm_ring,frequency),       4, 3, 1, 4095, NULL },
-    { "SineMix",      offsetof(dsp_parm_ring,sine_mix),        4, 1, 0, 1, NULL },
-    { "SpeedCntrl",   offsetof(dsp_parm_ring,control_number1), 4, 2, 0, POTENTIOMETER_MAX, "RingFreq" },
-    { "SourceUnit",   offsetof(dsp_parm_ring,source_unit),     4, 2, 1, MAX_DSP_UNITS, NULL },
-    { NULL, 0, 4, 0, 0,   1, NULL    }
-};
-
-const dsp_parm_ring dsp_parm_ring_default = { 0, 0, 60, 1, 0  };
-
-
 /************************************DSP_TYPE_FLANGE*************************************/
 
 int32_t dsp_type_process_flange(int32_t sample, dsp_parm *dp, dsp_unit *du)
@@ -1029,34 +1077,58 @@ int32_t dsp_type_process_chorus(int32_t sample, dsp_parm *dp, dsp_unit *du)
     if (dp->dtchor.frequency != du->dtchor.last_frequency)
     {
         du->dtchor.last_frequency = dp->dtchor.frequency;
-        du->dtchor.sine_counter_inc = du->dtchor.last_frequency; // (du->dtchor.frequency * 65536) / DSP_SAMPLERATE;
+        du->dtchor.sine_counter_inc = du->dtchor.last_frequency;
     }
-    du->dtchor.sine_counter += du->dtchor.sine_counter_inc;
-    int32_t sine_val = sine_wave_table((du->dtchor.sine_counter & 0xFFFF00) / (0xFFFF0 / WAVETABLES_LENGTH));
-    int32_t mod_val = ((sine_val * dp->dtchor.modulation) + QUANTIZATION_MAX * 256) / 512;
-    
-    uint32_t delay_samples = (dp->dtchor.delay_samples * mod_val);
-    int32_t delay_samples_frac = delay_samples & (QUANTIZATION_MAX-1);
-    delay_samples /= QUANTIZATION_MAX;
-    int32_t new_sample = (sample_circ_buf_clean_value(delay_samples)*((QUANTIZATION_MAX-1)-delay_samples_frac) + 
-                          sample_circ_buf_clean_value(delay_samples+1)*delay_samples_frac) / QUANTIZATION_MAX;
+
+    uint32_t voices = dp->dtchor.voices;
+    if (voices < 1) voices = 1;
+    if (voices > 3) voices = 3;
+
+    int32_t wet_sum = 0;
+
+    /* Multi-voice chorus: each voice uses a phase-offset LFO (0, 120, 240 degrees) */
+    for (uint32_t v = 0; v < voices; v++)
+    {
+        du->dtchor.sine_counter[v] += du->dtchor.sine_counter_inc;
+        int32_t sine_val = sine_wave_table((du->dtchor.sine_counter[v] & 0xFFFF00) / (0xFFFF0 / WAVETABLES_LENGTH));
+        int32_t mod_val = ((sine_val * dp->dtchor.modulation) + QUANTIZATION_MAX * 256) / 512;
+
+        uint32_t delay_samples = (dp->dtchor.delay_samples * mod_val);
+        int32_t delay_samples_frac = delay_samples & (QUANTIZATION_MAX-1);
+        delay_samples /= QUANTIZATION_MAX;
+        int32_t voice_sample = (sample_circ_buf_clean_value(delay_samples)*((QUANTIZATION_MAX-1)-delay_samples_frac) +
+                                sample_circ_buf_clean_value(delay_samples+1)*delay_samples_frac) / QUANTIZATION_MAX;
+        wet_sum += voice_sample;
+    }
+    /* Average the voices */
+    int32_t new_sample = wet_sum / (int32_t)voices;
     sample = (new_sample * ((int32_t)dp->dtchor.mixval) + sample * ((int32_t)(255 - dp->dtchor.mixval))) / 256;
     return sample;
 }
 
-const dsp_parm_configuration_entry dsp_parm_configuration_entry_chorus[] = 
+/* Initialize chorus voice phases with 120-degree offsets */
+static void dsp_chorus_init_phases(dsp_unit *du)
+{
+    /* Phase offsets: 0, 1/3, 2/3 of full cycle (0xFFFF range) */
+    du->dtchor.sine_counter[0] = 0;
+    du->dtchor.sine_counter[1] = 0x55550;  /* ~120 degrees */
+    du->dtchor.sine_counter[2] = 0xAAAA0;  /* ~240 degrees */
+}
+
+const dsp_parm_configuration_entry dsp_parm_configuration_entry_chorus[] =
 {
     { "Speed",        offsetof(dsp_parm_chorus,frequency),       4, 3, 1, 4095, NULL },
     { "Modulation",   offsetof(dsp_parm_chorus,modulation),      4, 3, 0, 255, NULL },
     { "Samples",      offsetof(dsp_parm_chorus,delay_samples),   4, 5, 1, SAMPLE_CIRC_BUF_SIZE, NULL },
     { "Mixval",       offsetof(dsp_parm_chorus,mixval),          4, 3, 0, 255, NULL },
+    { "Voices",       offsetof(dsp_parm_chorus,voices),          4, 1, 1, 3, NULL },
     { "SpeedCntrl",   offsetof(dsp_parm_chorus,control_number1), 4, 2, 0, POTENTIOMETER_MAX, "ChorusFreq" },
     { "ModCntrl",     offsetof(dsp_parm_chorus,control_number2), 4, 2, 0, POTENTIOMETER_MAX, "ChorusMod" },
     { "SourceUnit",   offsetof(dsp_parm_chorus,source_unit),     4, 2, 1, MAX_DSP_UNITS, NULL },
     { NULL, 0, 4, 0, 0,   1 , NULL   }
 };
 
-const dsp_parm_chorus dsp_parm_chorus_default = { 0, 0, 70, 32, 128, 200, 0, 0 };
+const dsp_parm_chorus dsp_parm_chorus_default = { 0, 0, 70, 32, 128, 200, 1, 0, 0 };
 
 /************************************DSP_TYPE_PHASER*************************************/
 
@@ -1379,7 +1451,7 @@ const dsp_parm_octave dsp_parm_octave_default = { 0, 0, 1, 1 };
 
 /************STRUCTURES FOR ALL DSP TYPES *****************************/
 
-const char * const dtnames[] = 
+const char * const dtnames[] =
 {
     "None",
     "NoiseGate",
@@ -1398,7 +1470,6 @@ const char * const dtnames[] =
     "Distortion",
     "Overdrive",
     "Compressor",
-    "Ring",
     "Flanger",
     "Chorus",
     "Phaser",
@@ -1410,34 +1481,33 @@ const char * const dtnames[] =
     NULL
 };
 
-const dsp_parm_configuration_entry * const dpce[] = 
+const dsp_parm_configuration_entry * const dpce[] =
 {
     dsp_parm_configuration_entry_none,
-    dsp_parm_configuration_entry_noisegate, 
-    dsp_parm_configuration_entry_delay, 
-    dsp_parm_configuration_entry_room, 
-    dsp_parm_configuration_entry_combine, 
-    dsp_parm_configuration_entry_bandpass, 
-    dsp_parm_configuration_entry_lowpass, 
-    dsp_parm_configuration_entry_highpass, 
-    dsp_parm_configuration_entry_allpass, 
-    dsp_parm_configuration_entry_tremolo, 
-    dsp_parm_configuration_entry_vibrato, 
-    dsp_parm_configuration_entry_wah, 
-    dsp_parm_configuration_entry_autowah, 
-    dsp_parm_configuration_entry_envelope, 
-    dsp_parm_configuration_entry_distortion, 
-    dsp_parm_configuration_entry_overdrive, 
-    dsp_parm_configuration_entry_compressor, 
-    dsp_parm_configuration_entry_ring, 
-    dsp_parm_configuration_entry_flange, 
-    dsp_parm_configuration_entry_chorus, 
-    dsp_parm_configuration_entry_phaser, 
-    dsp_parm_configuration_entry_backwards, 
-    dsp_parm_configuration_entry_pitchshift, 
-    dsp_parm_configuration_entry_whammy, 
-    dsp_parm_configuration_entry_octave, 
-    dsp_parm_configuration_entry_sin_synth, 
+    dsp_parm_configuration_entry_noisegate,
+    dsp_parm_configuration_entry_delay,
+    dsp_parm_configuration_entry_room,
+    dsp_parm_configuration_entry_combine,
+    dsp_parm_configuration_entry_bandpass,
+    dsp_parm_configuration_entry_lowpass,
+    dsp_parm_configuration_entry_highpass,
+    dsp_parm_configuration_entry_allpass,
+    dsp_parm_configuration_entry_tremolo,
+    dsp_parm_configuration_entry_vibrato,
+    dsp_parm_configuration_entry_wah,
+    dsp_parm_configuration_entry_autowah,
+    dsp_parm_configuration_entry_envelope,
+    dsp_parm_configuration_entry_distortion,
+    dsp_parm_configuration_entry_overdrive,
+    dsp_parm_configuration_entry_compressor,
+    dsp_parm_configuration_entry_flange,
+    dsp_parm_configuration_entry_chorus,
+    dsp_parm_configuration_entry_phaser,
+    dsp_parm_configuration_entry_backwards,
+    dsp_parm_configuration_entry_pitchshift,
+    dsp_parm_configuration_entry_whammy,
+    dsp_parm_configuration_entry_octave,
+    dsp_parm_configuration_entry_sin_synth,
     NULL
 };
 
@@ -1459,7 +1529,6 @@ dsp_type_process * const dtp[] = {
     dsp_type_process_distortion,
     dsp_type_process_overdrive,
     dsp_type_process_compressor,
-    dsp_type_process_ring,
     dsp_type_process_flange,
     dsp_type_process_chorus,
     dsp_type_process_phaser,
@@ -1489,7 +1558,6 @@ const void * const dsp_parm_struct_defaults[] =
     (void *) &dsp_parm_distortion_default,
     (void *) &dsp_parm_overdrive_default,
     (void *) &dsp_parm_compressor_default,
-    (void *) &dsp_parm_ring_default,
     (void *) &dsp_parm_flange_default,
     (void *) &dsp_parm_chorus_default,
     (void *) &dsp_parm_phaser_default,

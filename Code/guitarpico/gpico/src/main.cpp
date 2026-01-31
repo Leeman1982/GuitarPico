@@ -1,6 +1,4 @@
-/* main.cpp
-
-*/
+/* main.cpp */
 
 /*
    Copyright (c) 2024 Daniel Marks
@@ -22,10 +20,9 @@
   3. This notice may not be removed or altered from any source distribution.
 */
 
-#include "main.h"
 #include "guitarpico.h"
-#include "ssd1306_i2c.h"
-#include "buttons.h"
+#include "sh1106_i2c.h"
+#include "keymatrix.h"
 #include "dsp.h"
 #include "pitch.h"
 #include "ui.h"
@@ -36,23 +33,18 @@
 
 #include "usbmain.h"
 
-void initialize_video(void);
-void halt_video(void);
-
 #define UNCLAIMED_ALARM 0xFFFFFFFF
 
 uint dac_pwm_b3_slice_num, dac_pwm_b2_slice_num, dac_pwm_b1_slice_num, dac_pwm_b0_slice_num;
 uint claimed_alarm_num = UNCLAIMED_ALARM;
 
-const u8* Fonts[5] = { FontBold8x8, FontGame8x8, FontIbm8x8, FontItalic8x8, FontThin8x8 };
-
 volatile uint32_t counter = 0;
 
 extern "C" {
-    
+
 void idle_task(void)
 {
-    buttons_poll();
+    keymatrix_poll();
     usb_task();
 }
 
@@ -69,12 +61,12 @@ void initialize_pwm(void)
     dac_pwm_b2_slice_num = pwm_gpio_to_slice_num(DAC_PWM_B2);
     dac_pwm_b1_slice_num = pwm_gpio_to_slice_num(DAC_PWM_B1);
     dac_pwm_b0_slice_num = pwm_gpio_to_slice_num(DAC_PWM_B0);
-    
+
     pwm_set_clkdiv_int_frac(dac_pwm_b3_slice_num, 1, 0);
     pwm_set_clkdiv_int_frac(dac_pwm_b2_slice_num, 1, 0);
     pwm_set_clkdiv_int_frac(dac_pwm_b1_slice_num, 1, 0);
     pwm_set_clkdiv_int_frac(dac_pwm_b0_slice_num, 1, 0);
-    
+
     pwm_set_clkdiv_mode(dac_pwm_b3_slice_num, PWM_DIV_FREE_RUNNING);
     pwm_set_clkdiv_mode(dac_pwm_b2_slice_num, PWM_DIV_FREE_RUNNING);
     pwm_set_clkdiv_mode(dac_pwm_b1_slice_num, PWM_DIV_FREE_RUNNING);
@@ -84,17 +76,17 @@ void initialize_pwm(void)
     pwm_set_phase_correct(dac_pwm_b2_slice_num, false);
     pwm_set_phase_correct(dac_pwm_b1_slice_num, false);
     pwm_set_phase_correct(dac_pwm_b0_slice_num, false);
-    
+
     pwm_set_wrap(dac_pwm_b3_slice_num, DAC_PWM_WRAP_VALUE-1);
     pwm_set_wrap(dac_pwm_b2_slice_num, DAC_PWM_WRAP_VALUE-1);
     pwm_set_wrap(dac_pwm_b1_slice_num, DAC_PWM_WRAP_VALUE-1);
     pwm_set_wrap(dac_pwm_b0_slice_num, DAC_PWM_WRAP_VALUE-1);
-    
+
     pwm_set_output_polarity(dac_pwm_b3_slice_num, false, false);
     pwm_set_output_polarity(dac_pwm_b2_slice_num, false, false);
     pwm_set_output_polarity(dac_pwm_b1_slice_num, false, false);
     pwm_set_output_polarity(dac_pwm_b0_slice_num, false, false);
-    
+
     pwm_set_enabled(dac_pwm_b3_slice_num, true);
     pwm_set_enabled(dac_pwm_b2_slice_num, true);
     pwm_set_enabled(dac_pwm_b1_slice_num, true);
@@ -140,7 +132,7 @@ static void __no_inline_not_in_flash_func(alarm_func)(uint alarm_num)
     sample = adc_hw->result;
     cur_time = timer_hw->timelr;
     current_input = (current_input+1) & 0x01;
-    
+
     adc_select_input(current_input);
     if (current_input == 0)
     {
@@ -159,7 +151,7 @@ static void __no_inline_not_in_flash_func(alarm_func)(uint alarm_num)
         } while (hardware_alarm_set_target(claimed_alarm_num, next_alarm_time));
         last2 = cur_time;
         return;
-    } 
+    }
 
     dly1 = cur_time-last1;
     last1 = cur_time;
@@ -192,17 +184,15 @@ static void __no_inline_not_in_flash_func(alarm_func)(uint alarm_num)
 void reset_periodic_alarm(void)
 {
     if (claimed_alarm_num == UNCLAIMED_ALARM) return;
-    
+
     hardware_alarm_cancel(claimed_alarm_num);
     control_sample_no = 0;
     current_input = 0;
     hardware_alarm_set_callback(claimed_alarm_num, alarm_func);
     last_time = make_timeout_time_us(1000);
     absolute_time_t next_alarm_time = update_next_timeout(last_time, 0, 8);
-    //absolute_time_t next_alarm_time = make_timeout_time_us(1000);
     hardware_alarm_set_target(claimed_alarm_num, next_alarm_time);
 }
-
 
 void initialize_periodic_alarm(void)
 {
@@ -213,21 +203,10 @@ void initialize_periodic_alarm(void)
     }
     claimed_alarm_num = hardware_alarm_claim_unused(true);
     reset_periodic_alarm();
-    /*for (uint alarm_no=0;alarm_no<4;alarm_no++)
-    {
-        if (!hardware_alarm_is_claimed(alarm_no))
-        {
-            hardware_alarm_claim_unused(alarm_no);
-            claimed_alarm_num = alarm_no;
-            reset_periodic_alarm();
-            break;
-        }
-    } */
 }
 
 void initialize_adc(void)
 {
-    
     adc_init();
     adc_gpio_init(ADC_AUDIO_IN);
     adc_gpio_init(ADC_CONTROL_IN);
@@ -241,10 +220,11 @@ void initialize_adc(void)
 
 void initialize_gpio(void)
 {
-    // initialize debug LED
+    /* Debug LED */
     gpio_init(LED_PIN);
     gpio_set_dir(LED_PIN, GPIO_OUT);
 
+    /* ADC mux select lines */
     gpio_init(GPIO_ADC_SEL0);
     gpio_set_dir(GPIO_ADC_SEL0, GPIO_OUT);
     gpio_init(GPIO_ADC_SEL1);
@@ -252,14 +232,10 @@ void initialize_gpio(void)
     gpio_init(GPIO_ADC_SEL2);
     gpio_set_dir(GPIO_ADC_SEL2, GPIO_OUT);
 
+    /* Power control */
     gpio_init(23);
     gpio_set_dir(23, GPIO_OUT);
     gpio_put(23, 1);
-}
-
-char buttonpressed(uint8_t b)
-{
-    return button_readbutton(b) ? '1' : '0';
 }
 
 void adjust_parms(uint8_t unit_no)
@@ -280,15 +256,15 @@ void adjust_parms(uint8_t unit_no)
             {
                 char s[20];
                 write_str_with_spaces(0,2,d[sel-1].desc,16);
-                char *c = number_str(s, 
-                    dsp_read_value_prec((void *)(((uint8_t *)&dsp_parms[unit_no]) + d[sel-1].offset), d[sel-1].size), 
+                char *c = number_str(s,
+                    dsp_read_value_prec((void *)(((uint8_t *)&dsp_parms[unit_no]) + d[sel-1].offset), d[sel-1].size),
                     d[sel-1].digits, 0);
                 write_str_with_spaces(0,3,c,16);
             }
             display_refresh();
-            redraw = 0;            
+            redraw = 0;
         }
-        if (button_left())
+        if (button_left() || button_back())
         {
             button_clear();
             break;
@@ -328,7 +304,7 @@ void adjust_parms(uint8_t unit_no)
                 }
             } else
             {
-                scroll_number_dat snd = { 0, 3, 
+                scroll_number_dat snd = { 0, 3,
                                           d[sel-1].digits,
                                           0,
                                           d[sel-1].minval,
@@ -348,8 +324,6 @@ void adjust_parms(uint8_t unit_no)
             redraw = 1;
         }
     }
-    
-    
 }
 
 void adjust_dsp_params(void)
@@ -371,7 +345,7 @@ void adjust_dsp_params(void)
             display_refresh();
             redraw = 0;
         }
-        if (button_left())
+        if (button_left() || button_back())
         {
             button_clear();
             break;
@@ -394,9 +368,8 @@ void adjust_dsp_params(void)
     }
 }
 
-int main2();
-
 #define FLASH_BANKS 10
+
 #define FLASH_PAGE_BYTES 4096u
 #define FLASH_OFFSET_STORED (2*1024*1024)
 #define FLASH_BASE_ADR 0x10000000
@@ -418,7 +391,7 @@ typedef struct _flash_layout_data
 } flash_layout_data;
 
 typedef union _flash_layout
-{ 
+{
     flash_layout_data fld;
     uint8_t      space[FLASH_PAGE_BYTES];
 } flash_layout;
@@ -439,17 +412,17 @@ void message_to_display(const char *msg)
     write_str_with_spaces(0,5,msg,16);
     display_refresh();
 
-    buttons_clear();
+    button_clear();
     for (;;)
     {
        idle_task();
-       if (button_enter()) break;
-     }
+       if (button_enter() || button_back()) break;
+    }
 }
 
 int write_data_to_flash(uint32_t flash_offset, const uint8_t *data, uint core, uint32_t length)
 {
-    length = FLASH_PAGES(length);                // pad up to next 4096 byte boundary
+    length = FLASH_PAGES(length);
     flash_offset = FLASH_PAGES(flash_offset);
     if (!multicore_lockout_victim_is_initialized(core))
         return -1;
@@ -466,16 +439,16 @@ int write_data_to_flash(uint32_t flash_offset, const uint8_t *data, uint core, u
 uint select_bankno(uint bankno)
 {
     bool notend = true;
-    
+
     while (notend)
     {
         char s[20];
-        sprintf(s,"Sel Bank: %02d", bankno);          
+        sprintf(s,"Sel Bank: %02d", bankno);
         write_str_with_spaces(0,4,s,16);
         flash_layout *fl = (flash_layout *) flash_offset_address_bank(bankno-1);
         write_str_with_spaces(0,5,fl->fld.magic_number == FLASH_MAGIC_NUMBER ? (char *)fl->fld.desc : "No Description",15);
         display_refresh();
-        buttons_clear();
+        button_clear();
         for (;;)
         {
             idle_task();
@@ -484,13 +457,13 @@ uint select_bankno(uint bankno)
                 notend = false;
                 break;
             }
-            if (button_left()) return 0;
-            if ((button_up()) && (bankno < (FLASH_BANKS))) 
+            if (button_left() || button_back()) return 0;
+            if ((button_up()) && (bankno < (FLASH_BANKS)))
             {
                 bankno++;
                 break;
             }
-            if ((button_down()) && (bankno > 1)) 
+            if ((button_down()) && (bankno > 1))
             {
                 bankno--;
                 break;
@@ -509,13 +482,13 @@ void pedal_control_cmd()
   uint val;
   pedalmenu_str.item  = pedal_onoff;
   do_show_menu_item(&pedalmenu_str);
-  buttons_clear();
+  button_clear();
   for (;;)
   {
       idle_task();
       val = do_menu(&pedalmenu_str);
       if (val != 0) break;
-  } 
+  }
   if (val == 1) return;
   pedal_onoff = pedalmenu_str.item;
   if (pedal_onoff == 0) return;
@@ -583,7 +556,7 @@ void pedal_switch(void)
         pedal_wait_state = state;
         pedal_current_count = 0;
         return;
-    } 
+    }
     if (pedal_current_count == 11)
         return;
     if (pedal_current_count == 10)
@@ -599,7 +572,7 @@ void pedal_switch(void)
                 write_str_with_spaces(0,5,s,16);
             } else
                 write_str_with_spaces(0,5,"Bank NOT loaded",16);
-        } 
+        }
         set_cursor(15,5);
         display_refresh();
     }
@@ -637,7 +610,7 @@ void flash_load_most_recent(void)
     if (load_bankno < FLASH_BANKS) flash_load_bank(load_bankno);
 }
 
- const uint8_t validchars[] = { ' ', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 
+const uint8_t validchars[] = { ' ', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T',
                                 'U', 'V', 'W', 'X', 'Y', 'Z', '0', '1', '2', '3', '4', '5', '6', '7' ,'8', '9', '-', '/', '.', '!', '?' };
 
 int flash_save_bank(uint bankno)
@@ -670,9 +643,42 @@ void flash_save(void)
         scroll_alpha_key(&sad);
         if (sad.exited) return;
         if (sad.entered) break;
-    }    
+    }
     write_str_with_spaces(0,4,"",15);
-    message_to_display(flash_save_bank(bankno-1) ? "Save Failed" : "Save Succeeded");      
+    message_to_display(flash_save_bank(bankno-1) ? "Save Failed" : "Save Succeeded");
+}
+
+/* Quick preset loading via A/B/C/D keys */
+void handle_preset_keys(void)
+{
+    int8_t preset = button_preset();
+    if (preset >= 0 && preset < 4)
+    {
+        uint bankno = pedal_control[preset];
+        if (bankno > 0 && bankno <= FLASH_BANKS)
+        {
+            char s[20];
+            if (flash_load_bank(bankno - 1) == 0)
+            {
+                sprintf(s, "Preset %c loaded", 'A' + preset);
+                write_str_with_spaces(0, 5, s, 16);
+            } else {
+                sprintf(s, "Preset %c empty", 'A' + preset);
+                write_str_with_spaces(0, 5, s, 16);
+            }
+            write_str_with_spaces(0, 1, (char *)desc, 15);
+            display_refresh();
+        }
+    }
+}
+
+/* Quick save via # key */
+void handle_save_key(void)
+{
+    if (button_save())
+    {
+        flash_save();
+    }
 }
 
 bool pitch_poll(bool do_play_note, uint32_t *hz, int32_t *note_no)
@@ -681,10 +687,10 @@ bool pitch_poll(bool do_play_note, uint32_t *hz, int32_t *note_no)
     static bool playing_note = false;
     static bool another_note = true;
     static int32_t min_offset = PITCH_MIN_OFFSET;
-   
+
     uint32_t cur_mag_avg = mag_avg;
     bool note_event = false;
-    
+
     if (pitch_current_entry >= NUM_PITCH_EDGES)
     {
         pitch_edge_autocorrelation();
@@ -716,16 +722,15 @@ bool pitch_poll(bool do_play_note, uint32_t *hz, int32_t *note_no)
             }
         }
     }
-    if (cur_mag_avg < mag_note_thr) 
+    if (cur_mag_avg < mag_note_thr)
         another_note = true;
     if (cur_mag_avg < (512*40))
     {
         min_offset = PITCH_MIN_OFFSET;
-        //pitch_buffer_reset();
         if (playing_note)
         {
             note_event = true;
-            if (do_play_note) 
+            if (do_play_note)
             {
                gpio_put(LED_PIN, 0);
                midi_send_note(0,0);
@@ -734,26 +739,25 @@ bool pitch_poll(bool do_play_note, uint32_t *hz, int32_t *note_no)
             another_note = true;
             mag_note_thr = 0;
         }
-    }    
+    }
     return note_event;
 }
 
 void pitch_measure(void)
 {
-
     char str[80];
     bool endloop = false;
     uint32_t last_time = 0, hz = 0;
     int32_t note_no = -1;
-  
+
     clear_display();
     pitch_buffer_reset();
-    buttons_clear();
-    
+    button_clear();
+
     while (!endloop)
     {
         idle_task();
-        if (button_enter() || button_left()) 
+        if (button_enter() || button_left() || button_back())
         {
             endloop = true;
             break;
@@ -773,44 +777,43 @@ void pitch_measure(void)
     gpio_put(LED_PIN, 0);
 }
 
-
 void debugstuff(void)
 {
     char str[40];
     bool endloop = false;
-    
+
     while (!endloop)
     {
         uint32_t last_time = time_us_32();
         while ((time_us_32() - last_time) < 100000)
         {
             idle_task();
-            if (button_enter() || button_left()) 
+            if (button_enter() || button_left() || button_back())
             {
                 endloop = true;
                 break;
             }
         }
-        ssd1306_Clear_Buffer();
-        sprintf(str,"%u %c%c%c%c%c",counter,buttonpressed(0),buttonpressed(1),buttonpressed(2),buttonpressed(3),buttonpressed(4));
-        ssd1306_set_cursor(0,0);
-        ssd1306_printstring(str);
+        sh1106_Clear_Buffer();
+        sprintf(str,"%u cnt",counter);
+        sh1106_set_cursor(0,0);
+        sh1106_printstring(str);
         sprintf(str,"dlys: %u %u %u",dly1,dly2,dly3);
-        ssd1306_set_cursor(0,1);
-        ssd1306_printstring(str);
+        sh1106_set_cursor(0,1);
+        sh1106_printstring(str);
         sprintf(str,"c1: %u %u %u",control_samples[0],control_samples[1],control_samples[2]);
-        ssd1306_set_cursor(0,2);
-        ssd1306_printstring(str);
+        sh1106_set_cursor(0,2);
+        sh1106_printstring(str);
         sprintf(str,"c2: %u %u %u",control_samples[3],control_samples[4],control_samples[6]);
-        ssd1306_set_cursor(0,3);
-        ssd1306_printstring(str);
+        sh1106_set_cursor(0,3);
+        sh1106_printstring(str);
         sprintf(str,"buf: %d",sample_circ_buf_value(0));
-        ssd1306_set_cursor(0,4);
-        ssd1306_printstring(str);
-         sprintf(str,"rate %u",(uint32_t)((((uint64_t)counter)*1000000)/time_us_32()));
-        ssd1306_set_cursor(0,5);
-        ssd1306_printstring(str);
-        ssd1306_render();
+        sh1106_set_cursor(0,4);
+        sh1106_printstring(str);
+        sprintf(str,"rate %u",(uint32_t)((((uint64_t)counter)*1000000)/time_us_32()));
+        sh1106_set_cursor(0,5);
+        sh1106_printstring(str);
+        sh1106_render();
     }
 }
 
@@ -834,14 +837,14 @@ void type_cmd_write(uint unit_no, dsp_unit_type dut)
   sprintf(s,"INIT %u %u ",unit_no+1, (uint)dut);
   tinycl_put_string(s);
   tinycl_put_string(dtnames[(uint)dut]);
-  tinycl_put_string("\r\n");    
+  tinycl_put_string("\r\n");
 }
 
 int type_cmd(int args, tinycl_parameter* tp, void *v)
 {
   uint unit_no=tp[0].ti.i;
   dsp_unit_type dut = DSP_TYPE_NONE;
-  
+
   if (unit_no == 0)
   {
       do
@@ -862,8 +865,8 @@ int type_cmd(int args, tinycl_parameter* tp, void *v)
 int init_cmd(int args, tinycl_parameter* tp, void *v)
 {
   uint unit_no=tp[0].ti.i;
-  uint type_no=tp[1].ti.i;  
-  
+  uint type_no=tp[1].ti.i;
+
   if (unit_no > 0)
   {
     dsp_unit_initialize(unit_no-1, (dsp_unit_type) type_no);
@@ -877,7 +880,7 @@ void conf_entry_print(uint unit_no, const dsp_parm_configuration_entry *dpce)
     uint32_t value;
     char s[60];
     sprintf(s,"SET %u ",unit_no+1);
-    tinycl_put_string(s);    
+    tinycl_put_string(s);
     tinycl_put_string(dpce->desc);
     if (!dsp_unit_get_value(unit_no, dpce->desc, &value)) value = 0;
     sprintf(s," %u %u %u\r\n",value,dpce->minval,dpce->maxval);
@@ -896,14 +899,14 @@ int conf_cmd(int args, tinycl_parameter* tp, void *v)
 {
   uint unit_no=tp[0].ti.i;
   uint entry_no=tp[1].ti.i;
- 
+
   if (unit_no > 0)
   {
     unit_no--;
     if (entry_no == 0)
     {
         dsp_unit_type dut = dsp_unit_get_type(unit_no);
-        type_cmd_write(unit_no, dut);    
+        type_cmd_write(unit_no, dut);
         while (conf_entry_lookup_print(unit_no, entry_no) != NULL) entry_no++;
     } else
         conf_entry_lookup_print(unit_no, entry_no-1);
@@ -913,7 +916,7 @@ int conf_cmd(int args, tinycl_parameter* tp, void *v)
     {
        dsp_unit_type dut = dsp_unit_get_type(unit_no);
        if (dut >= DSP_TYPE_MAX_ENTRY) break;
-       type_cmd_write(unit_no, dut);    
+       type_cmd_write(unit_no, dut);
        entry_no = 0;
        while (conf_entry_lookup_print(unit_no, entry_no) != NULL) entry_no++;
        unit_no++;
@@ -938,7 +941,7 @@ int get_cmd(int args, tinycl_parameter* tp, void *v)
   uint unit_no=tp[0].ti.i;
   const char *parm = tp[1].ts.str;
   uint32_t value;
-    
+
   if ((unit_no > 0) && dsp_unit_get_value(unit_no-1, parm, &value))
   {
       char s[40];
@@ -952,7 +955,7 @@ int get_cmd(int args, tinycl_parameter* tp, void *v)
 int save_cmd(int args, tinycl_parameter* tp, void *v)
 {
   uint bankno=tp[0].ti.i;
- 
+
   tinycl_put_string((bankno == 0) || flash_save_bank(bankno-1) ? "Not Saved\r\n" : "Saved\r\n");
   return 1;
 }
@@ -960,7 +963,7 @@ int save_cmd(int args, tinycl_parameter* tp, void *v)
 int load_cmd(int args, tinycl_parameter* tp, void *v)
 {
   uint bankno=tp[0].ti.i;
- 
+
   tinycl_put_string((bankno == 0) || flash_load_bank(bankno-1) ? "Not Loaded\r\n" : "Loaded\r\n");
   return 1;
 }
@@ -976,7 +979,7 @@ void copyspaces(char *c, const char *d, int n)
                 n--;
                 break;
             }
-        d++; 
+        d++;
     }
     while (n>0)
     {
@@ -989,9 +992,9 @@ void copyspaces(char *c, const char *d, int n)
 int setdesc_cmd(int args, tinycl_parameter* tp, void *v)
 {
   const char *parm = tp[0].ts.str;
-  
+
   copyspaces((char *)desc,parm,sizeof(desc)-1);
- 
+
   tinycl_put_string("Description: '");
   tinycl_put_string((const char *)desc);
   tinycl_put_string("'\r\n");
@@ -1061,27 +1064,30 @@ int help_cmd(int args, tinycl_parameter *tp, void *v)
 
 int main()
 {
-    usb_init();    
-    //stdio_init_all();
+    usb_init();
     initialize_dsp();
     initialize_pitch();
     initialize_gpio();
-    buttons_initialize();
+    keymatrix_initialize();
     initialize_pwm();
-    ssd1306_Initialize();
-    initialize_video();
+    sh1106_Initialize();
     initialize_adc();
     initialize_periodic_alarm();
     flash_load_most_recent();
-    
+
     for (;;)
     {
         clear_display();
-        write_str(0,0,"GuitarPico");
+        write_str(0,0,"GuitarPico 1.3");
         write_str_with_spaces(0,1,(char *)desc,15);
         pedal_display_state();
         do_show_menu_item(&mainmenu_str);
-        buttons_clear();
+
+        /* Show key hints on bottom row */
+        write_str(0,7,"2/8:^v 5:OK *:Bk");
+        display_refresh();
+
+        button_clear();
         for (;;)
         {
             if (tinycl_task(sizeof(tcmds) / sizeof(tinycl_command), tcmds, NULL))
@@ -1091,6 +1097,13 @@ int main()
             }
             pedal_switch();
             idle_task();
+
+            /* Handle preset keys A/B/C/D for quick bank load */
+            handle_preset_keys();
+
+            /* Handle # for quick save */
+            handle_save_key();
+
             uint val = do_menu(&mainmenu_str);
             if ((val == 2) || (val == 3)) break;
         }
@@ -1109,240 +1122,5 @@ int main()
             case 5:  flash_save();
                      break;
         }
-    }
-}
-
-
-// Draw box
-#if FORMAT==CANVAS_PLANE2
-u8 Box[2*WIDTHBYTE*HEIGHT] __attribute__ ((aligned(4)));
-#elif FORMAT==CANVAS_ATTRIB8
-u8 Box[WIDTHBYTE*HEIGHT + WIDTHBYTE*((HEIGHT+7)/8)] __attribute__ ((aligned(4)));
-#else
-u8 Box[WIDTHBYTE*HEIGHT] __attribute__ ((aligned(4)));
-#endif
-//sCanvas Canvas; // canvas of draw box
-
-// image (RPi)
-u8 Img[1280] __attribute__ ((aligned(4)));
-sCanvas ImgCanvas; // canvas of image
-
-// image (Peter)
-u8 Img2[1024] __attribute__ ((aligned(4)));
-sCanvas Img2Canvas; // canvas of image
-
-// 16-color palette translation table
-//u16 Pal16Trans[256];
-
-// 4-color palette translation table
-u32 Pal4Trans[256];
-
-// initialize videomode
-void VideoInit()
-{
-    // setup videomode
-    VgaCfgDef(&Cfg); // get default configuration
-    Cfg.video = &DRV; // video timings
-    Cfg.width = WIDTH; // screen width
-    Cfg.height = HEIGHT; // screen height
-#ifdef DOUBLEY
-    Cfg.dbly = true;
-#endif
-    VgaCfg(&Cfg, &Vmode); // calculate videomode setup
-
-    // initialize base layer 0
-    ScreenClear(pScreen);
-    sStrip* t = ScreenAddStrip(pScreen, HEIGHT);
-
-    // draw box
-    sSegm* g = ScreenAddSegm(t, WIDTH);
-
-#if FORMAT==CANVAS_8
-    ScreenSegmGraph8(g, Box, WIDTHBYTE);
-    memcpy(Img, RPi8Img, sizeof(RPi8Img));
-    memcpy(Img2, Peter8Img, sizeof(Peter8Img));
-
-#elif FORMAT==CANVAS_4
-    GenPal16Trans(Pal16Trans, DefPal16); // generate palette translation table
-    ScreenSegmGraph4(g, Box, Pal16Trans, WIDTHBYTE);
-
-    memcpy(Img, RPi4Img, sizeof(RPi4Img));
-    memcpy(Img2, Peter4Img, sizeof(Peter4Img));
-
-#elif FORMAT==CANVAS_2
-    GenPal4Trans(Pal4Trans, PalCGA6); // generate palette translation table
-    ScreenSegmGraph2(g, Box, Pal4Trans, WIDTHBYTE);
-
-    memcpy(Img, RPi2Img, sizeof(RPi2Img));
-    memcpy(Img2, Peter2Img, sizeof(Peter2Img));
-
-#elif FORMAT==CANVAS_1
-    ScreenSegmGraph1(g, Box, COL_BLACK, COL_WHITE, WIDTHBYTE);
-
-    memcpy(Img, RPi1Img, sizeof(RPi1Img));
-    ImgInvert(Img, sizeof(RPi1Img));
-    memcpy(Img2, Peter1Img, sizeof(Peter1Img));
-    ImgInvert(Img2, sizeof(Peter1Img));
-
-#elif FORMAT==CANVAS_PLANE2
-    GenPal4Plane(Pal4Trans, PalCGA2); // generate palette translation table
-    ScreenSegmPlane2(g, Box, WIDTHBYTE*HEIGHT, Pal4Trans, WIDTHBYTE);
-    Canvas.img2 = &Box[WIDTHBYTE*HEIGHT];
-
-    ImgCanvas.img2 = &Img[IMGWIDTHBYTE*IMGHEIGHT];
-    Plane2Conv(Img, ImgCanvas.img2, RPi2Img, IMGWIDTH, IMGHEIGHT);
-
-    Img2Canvas.img2 = &Img2[IMG2WIDTHBYTE*IMG2HEIGHT];
-    Plane2Conv(Img2, Img2Canvas.img2, Peter2Img, IMG2WIDTH, IMG2HEIGHT);
-
-#elif FORMAT==CANVAS_ATTRIB8
-    ScreenSegmAttrib8(g, Box, &Box[WIDTHBYTE*HEIGHT], DefPal16, WIDTHBYTE);
-    Canvas.img2 = &Box[WIDTHBYTE*HEIGHT];
-
-    ImgCanvas.img2 = &Img[IMGWIDTHBYTE*IMGHEIGHT];
-    Attr8Conv(Img, ImgCanvas.img2, RPi4Img, IMGWIDTH, IMGHEIGHT, DefPal16);
-
-    Img2Canvas.img2 = &Img2[IMG2WIDTHBYTE*IMG2HEIGHT];
-    Attr8Conv(Img2, Img2Canvas.img2, Peter4Img, IMG2WIDTH, IMG2HEIGHT, DefPal16);
-#endif
-
-    // canvas of draw box
-    Canvas.img = Box;
-    Canvas.w = WIDTH;
-    Canvas.h = HEIGHT;
-    Canvas.wb = WIDTHBYTE;
-    Canvas.format = FORMAT;
-
-    // canvas of image
-    ImgCanvas.img = Img;
-    ImgCanvas.w = IMGWIDTH;
-    ImgCanvas.h = IMGHEIGHT;
-    ImgCanvas.wb = IMGWIDTHBYTE;
-    ImgCanvas.format = FORMAT;
-
-    // canvas of image 2
-    Img2Canvas.img = Img2;
-    Img2Canvas.w = IMG2WIDTH;
-    Img2Canvas.h = IMG2HEIGHT;
-    Img2Canvas.wb = IMG2WIDTHBYTE;
-    Img2Canvas.format = FORMAT;
-
-    // initialize system clock
-    set_sys_clock_pll(Vmode.vco*1000, Vmode.pd1, Vmode.pd2);
-
-    // initialize videomode
-    VgaInitReq(&Vmode);
-
-}
-
-void initialize_video(void)
-{
-    // run VGA core
-    StartVgaCore();
-
-    // initialize videomode
-    VideoInit();
-}
-
-void halt_video(void)
-{
-    VgaInitReq(NULL);
-}
-
-int main2()
-{
-    Bool slow = True;
-    u32 t, t2;
-
-    initialize_video();
-
-    // initialize debug LED
-    gpio_init(LED_PIN);
-    gpio_set_dir(LED_PIN, GPIO_OUT);
-
-    // main loop
-    t = time_us_32();
-    while (true)
-    {
-        switch (RandU8Max(7))
-        {
-        case 0:
-            DrawRect(&Canvas, RandS16MinMax(-50, WIDTH), RandS16MinMax(-50, HEIGHT),
-                RandU16MinMax(1, 100), RandU16MinMax(1, 100), RandU8Max(MAXCOL));
-            break;
-
-        case 1:
-            DrawFrame(&Canvas, RandS16MinMax(-50, WIDTH), RandS16MinMax(-50, HEIGHT),
-                RandU16MinMax(4, 100), RandU16MinMax(4, 100), RandU8Max(MAXCOL));
-            break;
-
-        case 2:
-            DrawPoint(&Canvas, RandS16MinMax(-50, WIDTH+50), RandS16MinMax(-50, HEIGHT+50), RandU8Max(MAXCOL));
-            break;
-
-        case 3:
-            DrawLine(&Canvas, RandS16MinMax(-50, WIDTH+50), RandS16MinMax(-50, HEIGHT+50),
-                RandS16MinMax(-50, WIDTH+50), RandS16MinMax(-50, HEIGHT+50), RandU8Max(MAXCOL));
-            break;
-
-        case 4:
-            DrawFillCircle(&Canvas, RandS16MinMax(-50, WIDTH+50), RandS16MinMax(-50, HEIGHT+50),
-                RandU16MinMax(1, 50), RandU8Max(MAXCOL), RandU8());
-            break;
-
-        case 5:
-            DrawCircle(&Canvas, RandS16MinMax(-50, WIDTH+50), RandS16MinMax(-50, HEIGHT+50),
-                RandU16MinMax(1, 50), RandU8Max(MAXCOL), RandU8());
-            break;
-
-        case 6:
-            DrawText(&Canvas, "Hello!", RandS16MinMax(-50, WIDTH+50), RandS16MinMax(-50, HEIGHT+50), RandU8Max(MAXCOL),
-                Fonts[RandU8Max(4)], 8, RandS8MinMax(1,4), RandS8MinMax(1,4));
-            break;
-
-        case 7:
-            if (RandU8Max(1)==0)
-            {
-#if FORMAT == CANVAS_ATTRIB8 
-                DrawImg(&Canvas, &Img2Canvas, RandS16MinMax(-50, WIDTH-10) & ~7, RandS16MinMax(-50, HEIGHT-10) & ~7,
-                    0, 0, IMG2WIDTH, IMG2HEIGHT);
-#else
-                DrawImg(&Canvas, &Img2Canvas, RandS16MinMax(-50, WIDTH-10), RandS16MinMax(-50, HEIGHT-10),
-                    0, 0, IMG2WIDTH, IMG2HEIGHT);
-#endif
-            }
-            else
-            {
-#if FORMAT == CANVAS_ATTRIB8 
-                DrawBlit(&Canvas, &ImgCanvas, RandS16MinMax(-50, WIDTH-10) & ~7, RandS16MinMax(-50, HEIGHT-10) & ~7,
-                    0, 0, IMGWIDTH, IMGHEIGHT, MAXCOL);
-#else
-                DrawBlit(&Canvas, &ImgCanvas, RandS16MinMax(-50, WIDTH-10), RandS16MinMax(-50, HEIGHT-10),
-                    0, 0, IMGWIDTH, IMGHEIGHT, MAXCOL);
-#endif
-            }
-            break;
-        }
-
-        // change mode after some time
-        t2 = time_us_32();
-        if (slow)
-        {
-            if ((t2 - t) > 8000000)
-            {
-                slow = False;
-                t = t2;
-            }
-            sleep_ms(50);
-        }
-        else
-        {
-            if ((t2 - t) > 2000000)
-            {
-                slow = True;
-                t = t2;
-            }
-        }
-        gpio_put(LED_PIN, slow);
     }
 }
