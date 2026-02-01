@@ -20,19 +20,24 @@
 #define MATH_PI_F           3.1415926535f
 
 // ============================================================
-// I2S DAC (PCM5102) Pin Configuration
+// I2S DAC Output (PCM5102)
 // ============================================================
-#define I2S_BCK_PIN         16      // Bit Clock
-#define I2S_WS_PIN          17      // Word Select (LRCK) - must be BCK+1 on RP2350
-#define I2S_DOUT_PIN        18      // Data Out to DAC
+#define I2S_OUT_BCK_PIN     16      // Bit Clock
+#define I2S_OUT_WS_PIN      17      // Word Select (LRCK) - must be BCK+1 on RP2350
+#define I2S_OUT_DATA_PIN    18      // Data Out to DAC
 
 // ============================================================
-// ADC Input (Guitar Signal)
+// I2S ADC Input (PCM1808)
 // ============================================================
-#define ADC_INPUT_PIN       26      // GPIO26 = ADC0
-#define ADC_BITS            12
-#define ADC_MAX_VALUE       4095
-#define ADC_MID_VALUE       (ADC_MAX_VALUE / 2)
+#define I2S_IN_BCK_PIN      20      // Bit Clock
+#define I2S_IN_WS_PIN       21      // Word Select (LRCK) - must be BCK+1 on RP2350
+#define I2S_IN_DATA_PIN     22      // Data In from ADC
+
+// PCM1808 configuration
+// FMT pin: LOW = I2S format (24-bit, left-justified available via HIGH)
+// MD0/MD1: Set sampling mode (slave mode recommended)
+//   MD1=L MD0=L : Slave mode (MCU provides BCK + LRCK)
+//   256fs, 384fs, 512fs master modes also available
 
 // ============================================================
 // I2C OLED Display (SH1106 1.3")
@@ -107,7 +112,7 @@ enum KeyFunction {
 // ============================================================
 // Dual Core Assignment
 // ============================================================
-// Core 0: Audio processing (I2S, ADC, DSP chain)
+// Core 0: Audio processing (I2S in PCM1808, DSP chain, I2S out PCM5102)
 // Core 1: UI processing (OLED, keypad, menu)
 
 // ============================================================
