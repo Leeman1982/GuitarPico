@@ -5,6 +5,7 @@
 #include "presets.h"
 #include <hardware/flash.h>
 #include <hardware/sync.h>
+#include <pico/critical_section.h>
 #include <cstring>
 
 PresetManager g_presets;
