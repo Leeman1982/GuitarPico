@@ -52,11 +52,12 @@ struct AppState {
 
 extern AppState g_app;
 
-// ── Shared circular buffers (written by Core 1) ───────────────────────────────
-extern int16_t  g_circBuf[CIRC_BUF_SIZE];       // post-FX samples
-extern int16_t  g_circBufClean[CIRC_BUF_SIZE];  // pre-FX (dry) samples
-extern uint16_t g_circBufHead;
-extern uint16_t g_circBufCleanHead;
+// ── Shared circular buffers (read and written only by Core 1) ─────────────────
+// Core 0 never accesses these directly; volatile prevents compiler caching.
+extern volatile int16_t  g_circBuf[CIRC_BUF_SIZE];
+extern volatile int16_t  g_circBufClean[CIRC_BUF_SIZE];
+extern volatile uint16_t g_circBufHead;
+extern volatile uint16_t g_circBufCleanHead;
 
 inline void circBufPush(int16_t s) {
     g_circBufHead = (g_circBufHead + 1) & (CIRC_BUF_SIZE - 1);

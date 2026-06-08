@@ -28,10 +28,10 @@
 AppState   g_app;
 EffectChain g_effectChain;
 
-int16_t  g_circBuf[CIRC_BUF_SIZE];
-int16_t  g_circBufClean[CIRC_BUF_SIZE];
-uint16_t g_circBufHead      = 0;
-uint16_t g_circBufCleanHead = 0;
+volatile int16_t  g_circBuf[CIRC_BUF_SIZE];
+volatile int16_t  g_circBufClean[CIRC_BUF_SIZE];
+volatile uint16_t g_circBufHead      = 0;
+volatile uint16_t g_circBufCleanHead = 0;
 
 Button btn[BTN_COUNT];
 
@@ -44,31 +44,36 @@ static mutex_t g_chainMutex;
 
 // ── Audio task (Core 1) ───────────────────────────────────────────────────────
 void audio_task() {
-    static int32_t inBuf[AUDIO_BLOCK_SIZE];
-    static int32_t outBuf[AUDIO_BLOCK_SIZE];
+    // Stereo I2S: each frame is L+R as two consecutive int32_t words.
+    // AUDIO_BLOCK_SIZE is mono frame count; buffers hold 2× that.
+    static int32_t inBuf[AUDIO_BLOCK_SIZE * 2];
+    static int32_t outBuf[AUDIO_BLOCK_SIZE * 2];
 
     while (true) {
         int bytes = i2s_in.readBytes((uint8_t*)inBuf, sizeof(inBuf));
         if (bytes <= 0) continue;
-        int n = bytes / 4;
+        int n = bytes / 8;  // 8 bytes per stereo frame (2 × int32_t)
 
         mutex_enter_blocking(&g_chainMutex);
 
         for (int i = 0; i < n; i++) {
-            // PCM1808: 24-bit MSB-justified in 32-bit word → 15-bit signed
-            int16_t dry = (int16_t)(inBuf[i] >> 17);
+            // PCM1808 I2S standard format: bit31=0 (delay), bit30=audio MSB.
+            // Shift sign from bit30 to bit31, arithmetic-right-shift to ±8192.
+            int16_t dry = (int16_t)((int32_t)(inBuf[i * 2] << 1) >> 18);
 
             circBufPushClean(dry);
             int16_t wet = g_effectChain.process(dry);
             circBufPush(wet);
 
-            // PCM5102A: 15-bit signed → 24-bit MSB-justified in 32-bit word
-            outBuf[i] = (int32_t)wet << 17;
+            // Place audio MSB at bit30; force bit31=0 (I2S standard delay bit).
+            int32_t out32 = (int32_t)(((uint32_t)((int32_t)wet << 17)) & 0x7FFFFFFFu);
+            outBuf[i * 2]     = out32;  // left
+            outBuf[i * 2 + 1] = out32;  // right (mono → stereo)
         }
 
         mutex_exit(&g_chainMutex);
 
-        i2s_out.writeBytes((uint8_t*)outBuf, n * 4);
+        i2s_out.writeBytes((uint8_t*)outBuf, (size_t)(n * 8));
     }
 }
 
@@ -237,8 +242,8 @@ void setup() {
     g_effectChain.loadFromConfig(g_app.slots[0].chain);
 
     // Clear circular buffers
-    memset(g_circBuf,      0, sizeof(g_circBuf));
-    memset(g_circBufClean, 0, sizeof(g_circBufClean));
+    memset((void*)g_circBuf,      0, sizeof(g_circBuf));
+    memset((void*)g_circBufClean, 0, sizeof(g_circBufClean));
     g_circBufHead      = 0;
     g_circBufCleanHead = 0;
 

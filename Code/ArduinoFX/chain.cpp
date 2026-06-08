@@ -11,8 +11,18 @@ EffectChain::EffectChain() {
 }
 
 void EffectChain::loadFromConfig(const EffectConfig cfg[CHAIN_LENGTH]) {
-    for (int i = 0; i < CHAIN_LENGTH; i++)
-        _assignSlot(i, cfg[i].type, cfg[i].params);
+    // Guard: each non-None effect type may only appear once in the chain.
+    // Two slots sharing the same C++ instance would share all DSP state.
+    bool usedTypes[FX_COUNT] = {};
+    for (int i = 0; i < CHAIN_LENGTH; i++) {
+        EffectType t = cfg[i].type;
+        if (t != FX_NONE && (t >= FX_COUNT || usedTypes[t])) {
+            _slots[i] = &_null[i];  // fall back to bypass
+        } else {
+            if (t != FX_NONE) usedTypes[t] = true;
+            _assignSlot(i, t, cfg[i].params);
+        }
+    }
 }
 
 int16_t EffectChain::process(int16_t sample) {
