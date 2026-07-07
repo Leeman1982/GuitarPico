@@ -108,35 +108,55 @@ static void renderEdit(const AppState& s, EffectChain& chain) {
     uint8_t slot = s.editEffectIdx;
     uint8_t row  = s.editParamIdx;   // 0 = type row, 1..N = parameter N
 
-    char effLine[26];
-    snprintf(effLine, sizeof(effLine), "Pos %d/%d: %s",
-             slot + 1, CHAIN_LENGTH, chain.getEffectLongName(slot));
-    u8g2.drawStr(0, 20, effLine);
+    if (slot == EDIT_GLOBAL) {
+        // Global Input Gain row (precedes the effect chain)
+        u8g2.drawStr(0, 20, "GLOBAL  (before FX)");
+        uint16_t g = g_inGainQ8;
+        long whole = g / IN_GAIN_ONE;
+        long frac  = (long)(g % IN_GAIN_ONE) * 100 / IN_GAIN_ONE;
+        char gl[26];
+        snprintf(gl, sizeof(gl), "Input Gain: %ld.%02ldx", whole, frac);
+        u8g2.drawStr(0, 32, gl);
+        drawBarGraph((int32_t)g, IN_GAIN_MIN, IN_GAIN_MAX, 35);
+    } else {
+        char effLine[26];
+        snprintf(effLine, sizeof(effLine), "Pos %d/%d: %s",
+                 slot + 1, CHAIN_LENGTH, chain.getEffectLongName(slot));
+        u8g2.drawStr(0, 20, effLine);
 
-    if (row == 0) {
-        // Effect TYPE selector row
-        char tLine[26];
-        snprintf(tLine, sizeof(tLine), "Type: < %s >", chain.getEffectLongName(slot));
-        u8g2.drawStr(0, 32, tLine);
-        u8g2.setFont(u8g2_font_4x6_tf);
-        u8g2.drawStr(0, 44, "B3/B4 change effect");
-    } else if ((uint8_t)(row - 1) < chain.getParamCount(slot)) {
-        uint8_t pIdx = row - 1;
-        char pLine[26];
-        int32_t val = chain.getParam(slot, pIdx);
-        snprintf(pLine, sizeof(pLine), "%s: %ld%s",
-                 chain.getParamName(slot, pIdx), (long)val,
-                 chain.getParamUnit(slot, pIdx));
-        u8g2.drawStr(0, 32, pLine);
+        if (row == 0) {
+            // Effect TYPE selector row
+            char tLine[26];
+            snprintf(tLine, sizeof(tLine), "Type: < %s >", chain.getEffectLongName(slot));
+            u8g2.drawStr(0, 32, tLine);
+        } else if ((uint8_t)(row - 1) < chain.getParamCount(slot)) {
+            uint8_t pIdx = row - 1;
+            char pLine[26];
+            int32_t val = chain.getParam(slot, pIdx);
+            snprintf(pLine, sizeof(pLine), "%s: %ld%s",
+                     chain.getParamName(slot, pIdx), (long)val,
+                     chain.getParamUnit(slot, pIdx));
+            u8g2.drawStr(0, 32, pLine);
 
-        drawBarGraph(val,
-                     chain.getParamMin(slot, pIdx),
-                     chain.getParamMax(slot, pIdx), 35);
+            drawBarGraph(val,
+                         chain.getParamMin(slot, pIdx),
+                         chain.getParamMax(slot, pIdx), 35);
+        }
     }
 
-    // Footer hints
+    // Live input meter — set the Input Gain so this fills well on hard
+    // strumming without pegging the far right (which means ADC clipping).
     u8g2.setFont(u8g2_font_4x6_tf);
-    u8g2.drawStr(0, 55, "B1/B2:nav  B3:+  B4:-");
+    u8g2.drawStr(0, 49, "IN");
+    int16_t pk = g_inPeak;
+    if (pk < 0) pk = 0;
+    uint8_t iw = (uint8_t)((uint32_t)pk * 104 / (ADC_PREC_VALUE / 2));
+    if (iw > 104) iw = 104;
+    u8g2.drawFrame(12, 44, 106, 7);
+    if (iw > 0) u8g2.drawBox(13, 45, iw, 5);
+
+    // Footer hints
+    u8g2.drawStr(0, 57, "B1/B2:nav  B3:+  B4:-");
     u8g2.drawStr(0, 63, "Hold B2/3/4:save  B1:exit");
 }
 

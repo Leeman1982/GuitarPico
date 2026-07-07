@@ -78,6 +78,18 @@
 #define WAVETABLES_LENGTH  1024
 #define MATH_PI_F          3.1415926535f
 
+// ── Input gain (software, applied in the 24-bit domain before truncation) ───
+// Lets one buffer serve both pickup types: leave at 1.0x for hot active
+// pickups, raise it for quiet passive pickups. Because the boost happens on
+// the full-resolution ADC word BEFORE it is cut to the 14-bit DSP range,
+// there is essentially no added noise. Set it with the on-screen IN meter.
+#define IN_GAIN_Q          8
+#define IN_GAIN_ONE        (1 << IN_GAIN_Q)      // 256 = 1.00x
+#define IN_GAIN_MIN        IN_GAIN_ONE           // 1.00x
+#define IN_GAIN_MAX        (16 * IN_GAIN_ONE)    // 16.0x
+#define IN_GAIN_STEP       (IN_GAIN_ONE / 4)     // 0.25x per step
+#define IN_GAIN_DEFAULT    IN_GAIN_ONE           // 1.00x on first boot
+
 // ── Compile-time sanity checks for the clock plan ────────────────────────────
 static_assert((SYS_CLOCK_KHZ * 1000u) % ADC_SCKI_HZ == 0,
               "SCKI must divide the system clock exactly");

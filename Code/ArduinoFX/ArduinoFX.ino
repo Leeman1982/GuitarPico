@@ -41,6 +41,7 @@ volatile int16_t  g_circBufClean[CIRC_BUF_SIZE];
 volatile uint16_t g_circBufHead      = 0;
 volatile uint16_t g_circBufCleanHead = 0;
 volatile int16_t  g_inPeak           = 0;
+volatile uint16_t g_inGainQ8         = IN_GAIN_DEFAULT;
 
 Button btn[BTN_COUNT];
 
@@ -73,6 +74,12 @@ static void startAdcMasterClock() {
 //   row 1..N  = the effect's parameters
 
 static void navRows(int8_t delta) {
+    // The global Input Gain row sits before chain position 1.
+    if (g_app.editEffectIdx == EDIT_GLOBAL) {
+        if (delta > 0) { g_app.editEffectIdx = 0; g_app.editParamIdx = 0; }
+        return;  // delta < 0 stays put (top of the list)
+    }
+
     int slot = g_app.editEffectIdx;
     int row  = g_app.editParamIdx;
 
@@ -88,6 +95,11 @@ static void navRows(int8_t delta) {
         } else if (slot > 0) {
             slot--;
             row = (int)g_effectChain.getParamCount((uint8_t)slot);
+        } else {
+            // At chain pos 1, type row → step up to the global Input Gain row
+            g_app.editEffectIdx = EDIT_GLOBAL;
+            g_app.editParamIdx  = 0;
+            return;
         }
     }
     g_app.editEffectIdx = (uint8_t)slot;
@@ -114,6 +126,15 @@ static EffectType nextFreeType(uint8_t slot, int8_t dir) {
 static void adjustCurrent(int8_t dir) {
     uint8_t slot = g_app.editEffectIdx;
     uint8_t row  = g_app.editParamIdx;
+
+    if (slot == EDIT_GLOBAL) {
+        // Global Input Gain — applied on Core 1; single 16-bit store is atomic
+        int32_t g = (int32_t)g_inGainQ8 + dir * IN_GAIN_STEP;
+        if (g < IN_GAIN_MIN) g = IN_GAIN_MIN;
+        if (g > IN_GAIN_MAX) g = IN_GAIN_MAX;
+        g_inGainQ8 = (uint16_t)g;
+        return;
+    }
 
     if (row == 0) {
         // TYPE row: swap the effect in this chain position
@@ -199,9 +220,10 @@ static void handleButtons() {
                 return;
             }
         }
-        // BTN1 long press = enter edit mode (slot 0 only)
+        // BTN1 long press = enter edit mode (slot 0 only).
+        // Land on the Input Gain row first — set your level before effects.
         if (g_app.activeSlot == 0 && btn[0].longPress()) {
-            g_app.editEffectIdx = 0;
+            g_app.editEffectIdx = EDIT_GLOBAL;
             g_app.editParamIdx  = 0;
             g_app.editMode      = true;
             g_app.displayDirty  = true;
@@ -218,8 +240,9 @@ static void handleButtons() {
         if (btn[2].longPress()) { saveToSlot(2); }
         if (btn[3].longPress()) { saveToSlot(3); }
 
-        // Long press BTN1 = exit edit mode
+        // Long press BTN1 = exit edit mode (persist input gain if changed)
         if (btn[0].longPress()) {
+            presetsSaveGlobalGain(g_inGainQ8);
             g_app.editMode     = false;
             g_app.displayDirty = true;
         }
@@ -251,6 +274,7 @@ void setup() {
     g_app.editParamIdx  = 0;
     g_app.displayDirty  = true;
     presetsLoadAll(g_app.slots);
+    g_inGainQ8 = presetsLoadGlobalGain(IN_GAIN_DEFAULT);
 
     // Effect chain from slot 0 (free play — clean passthrough by default,
     // so the very first bring-up test is simply "do I hear my guitar?")
@@ -294,9 +318,10 @@ void setup() {
 void loop() {
     handleButtons();
 
-    // Animate the input level meter (~8 Hz) while on the normal screen
+    // Animate the input level meter (~8 Hz) — shown on both the home and
+    // edit screens, so refresh in either
     static uint32_t lastMeterMs = 0;
-    if (!g_app.editMode && millis() - lastMeterMs >= 120) {
+    if (millis() - lastMeterMs >= 120) {
         lastMeterMs = millis();
         g_app.displayDirty = true;
     }
@@ -324,8 +349,13 @@ void loop1() {
     if (!i2s_in.read32(&l, &r)) return;    // blocks until a stereo frame arrives
 
     // Sum L+R so the guitar works on either input channel of the PCM1808
-    // module (a mono TS plug normally lands on LEFT; RIGHT then reads ~0).
-    int32_t s = (l >> I2S_IN_SHIFT) + (r >> I2S_IN_SHIFT);
+    // module (a mono TS plug normally lands on LEFT; RIGHT then reads ~0),
+    // then apply the software input gain in the FULL-resolution domain — i.e.
+    // before the shift down to the 14-bit DSP range — so boosting a quiet
+    // passive pickup costs essentially no noise. gain=256 (1.0x) reproduces
+    // the plain `(l>>18)+(r>>18)` path exactly. int64 math prevents overflow.
+    int64_t sum = (int64_t)l + (int64_t)r;
+    int32_t s = (int32_t)((sum * (int32_t)g_inGainQ8) >> (I2S_IN_SHIFT + IN_GAIN_Q));
 
     // DC blocker (~2 Hz one-pole) — keeps ADC offset out of the gate,
     // distortion and compressor thresholds

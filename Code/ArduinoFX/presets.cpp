@@ -15,17 +15,20 @@
 #include <stddef.h>
 
 #define PRESET_MAGIC   0x47465832u   // "GFX2"
-#define PRESET_VERSION 2
+#define PRESET_VERSION 3
 
 struct PresetBlob {
     uint32_t   magic;
     uint8_t    version;
     uint8_t    savedMask;    // bit n set → slot n+1 holds saved data
+    uint16_t   inGainQ8;     // global software input gain (Q8, 256 = 1.0x)
     SlotPreset slots[3];     // player slots 1..3 (slot 0 is never persisted)
     uint16_t   checksum;
 };
 
 static PresetBlob s_blob;
+
+static void blobCommit();   // forward declaration
 
 static uint16_t blobChecksum(const PresetBlob& b) {
     const uint8_t* p = (const uint8_t*)&b;
@@ -47,7 +50,22 @@ void presetsInit() {
         s_blob.magic     = PRESET_MAGIC;
         s_blob.version   = PRESET_VERSION;
         s_blob.savedMask = 0;
+        s_blob.inGainQ8  = IN_GAIN_DEFAULT;
     }
+}
+
+uint16_t presetsLoadGlobalGain(uint16_t dflt) {
+    uint16_t g = s_blob.inGainQ8;
+    if (g < IN_GAIN_MIN || g > IN_GAIN_MAX) return dflt;
+    return g;
+}
+
+void presetsSaveGlobalGain(uint16_t inGainQ8) {
+    if (inGainQ8 < IN_GAIN_MIN) inGainQ8 = IN_GAIN_MIN;
+    if (inGainQ8 > IN_GAIN_MAX) inGainQ8 = IN_GAIN_MAX;
+    if (s_blob.inGainQ8 == inGainQ8) return;   // avoid needless flash wear
+    s_blob.inGainQ8 = inGainQ8;
+    blobCommit();
 }
 
 static void blobCommit() {

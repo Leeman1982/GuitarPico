@@ -52,8 +52,15 @@ struct AppState {
 
 extern AppState g_app;
 
+// Sentinel value for AppState::editEffectIdx: the global Input Gain row that
+// sits before chain position 1 in edit mode.
+#define EDIT_GLOBAL 0xFF
+
 // ── Input peak level (written by Core 1, read by Core 0 for the meter) ───────
 extern volatile int16_t g_inPeak;
+
+// ── Software input gain, Q8 (256 = 1.0x). Written by Core 0, read by Core 1. ─
+extern volatile uint16_t g_inGainQ8;
 
 // ── Shared circular buffers (read and written only by Core 1) ─────────────────
 // Core 0 never accesses these directly; volatile prevents compiler caching.

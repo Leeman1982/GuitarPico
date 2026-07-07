@@ -101,26 +101,39 @@ started, useful if something is miswired.
 **Normal mode** — buttons 1–4 select slots: 1 = FREE PLAY (editable),
 2 = CLEAN, 3 = RHYTHM, 4 = LEAD.
 
-**Hold button 1** on the FREE slot to enter **edit mode**:
+**Hold button 1** on the FREE slot to enter **edit mode**. The first row is the global
+**Input Gain**; below it are the 4 chain positions (effect type + each parameter):
 
 | Action | Effect |
 |---|---|
-| B1 / B2 short press | move between rows (effect type + each parameter, across all 4 chain positions) |
-| B3 / B4 short press | change the value; on a "Type:" row this swaps which effect sits in that chain position |
+| B1 / B2 short press | move between rows (Input Gain, then effect type + each parameter across all 4 positions) |
+| B3 / B4 short press | change the value; on a "Type:" row this swaps which effect sits in that position |
 | B2 / B3 / B4 long press | save the current chain into slot 2 / 3 / 4 |
-| B1 long press | exit edit mode |
+| B1 long press | exit edit mode (also saves the Input Gain setting) |
 
 Each effect type can be used once per chain (they share DSP state otherwise); the type
 selector automatically skips types already used elsewhere.
 
-Saved presets survive power-off (stored in the last flash sector via EEPROM emulation —
-expect a tiny audio blip at the moment you save, that's the flash write).
+Saved presets and the Input Gain survive power-off (stored in the last flash sector via
+EEPROM emulation — expect a tiny audio blip at the moment you save, that's the flash write).
 
-## Signal levels
+## Setting the Input Gain — works with BOTH active and passive pickups
 
-The PCM1808 is a **line-level** input. A passive guitar pickup straight in will work but
-will be quiet (watch the IN meter). For best signal-to-noise, put a simple booster/buffer
-(or any drive pedal set clean) in front, or use an active-pickup guitar.
+The unity-gain buffer in front of the ADC handles impedance, but doesn't boost level, so a
+**passive** pickup would otherwise be quiet. **Input Gain** fixes this in software: it is
+applied to the ADC's full-resolution sample *before* the DSP stage, so boosting a weak
+signal adds essentially no noise.
+
+To set it, hold B1 to enter edit mode (it opens on the Input Gain row) and watch the **IN
+meter** while you play hard:
+
+- **Active pickups (hot):** leave it at **1.00x** (they already drive the ADC well). If the
+  meter pegs the far right even at 1.00x, your pickups are very hot — add a 2:1 resistor
+  divider after the buffer's C2.
+- **Passive pickups (quiet):** raise the gain until hard strumming **fills most of the
+  meter but doesn't peg** the far right. Typically 2x–6x. Pegging = ADC clipping (crackle).
+
+Then hold B1 to exit (this saves the setting). You only do this once per guitar.
 
 ## Specs
 
