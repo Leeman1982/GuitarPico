@@ -45,12 +45,15 @@ struct AppState {
     uint8_t    activeSlot;       // 0=FREE PLAY, 1=CLEAN, 2=RHYTHM, 3=LEAD
     bool       editMode;         // only valid when activeSlot == 0
     uint8_t    editEffectIdx;    // 0-3: which chain position
-    uint8_t    editParamIdx;     // which parameter within that effect
+    uint8_t    editParamIdx;     // 0 = effect TYPE row, 1..N = parameter N
     SlotPreset slots[4];
     bool       displayDirty;
 };
 
 extern AppState g_app;
+
+// ── Input peak level (written by Core 1, read by Core 0 for the meter) ───────
+extern volatile int16_t g_inPeak;
 
 // ── Shared circular buffers (read and written only by Core 1) ─────────────────
 // Core 0 never accesses these directly; volatile prevents compiler caching.
@@ -68,8 +71,8 @@ inline void circBufPushClean(int16_t s) {
     g_circBufClean[g_circBufCleanHead] = s;
 }
 inline int16_t circBufRead(uint16_t age) {
-    return g_circBuf[(g_circBufHead - age) & (CIRC_BUF_SIZE - 1)];
+    return g_circBuf[(uint16_t)(g_circBufHead - age) & (CIRC_BUF_SIZE - 1)];
 }
 inline int16_t circBufReadClean(uint16_t age) {
-    return g_circBufClean[(g_circBufCleanHead - age) & (CIRC_BUF_SIZE - 1)];
+    return g_circBufClean[(uint16_t)(g_circBufCleanHead - age) & (CIRC_BUF_SIZE - 1)];
 }

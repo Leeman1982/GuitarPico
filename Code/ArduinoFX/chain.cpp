@@ -5,6 +5,11 @@ static const char* const kShortNames[FX_COUNT] = {
     "---", "NGT", "CMP", "OVD", "DST", "CHO", "FLG", "PHS", "TRM", "DLY", "RVB"
 };
 
+static const char* const kLongNames[FX_COUNT] = {
+    "None", "NoiseGate", "Compressor", "Overdrive", "Distortion",
+    "Chorus", "Flanger", "Phaser", "Tremolo", "Delay", "Reverb"
+};
+
 EffectChain::EffectChain() {
     for (int i = 0; i < CHAIN_LENGTH; i++)
         _slots[i] = &_null[i];
@@ -23,6 +28,16 @@ void EffectChain::loadFromConfig(const EffectConfig cfg[CHAIN_LENGTH]) {
             _assignSlot(i, t, cfg[i].params);
         }
     }
+}
+
+void EffectChain::setType(uint8_t slot, EffectType t) {
+    if (slot >= CHAIN_LENGTH) return;
+    if (t >= FX_COUNT) t = FX_NONE;
+    if (t != FX_NONE) {
+        for (uint8_t s = 0; s < CHAIN_LENGTH; s++)
+            if (s != slot && _slots[s]->type() == t) return;  // already in use
+    }
+    _assignSlot(slot, t, nullptr);  // fresh instance at reset() defaults
 }
 
 int16_t EffectChain::process(int16_t sample) {
@@ -48,7 +63,11 @@ int32_t EffectChain::getParam(uint8_t slot, uint8_t param) const {
 
 void EffectChain::setParam(uint8_t slot, uint8_t param, int32_t value) {
     if (slot >= CHAIN_LENGTH) return;
-    _slots[slot]->setParam(param, value);
+    AudioEffect* fx = _slots[slot];
+    if (param >= fx->paramCount()) return;
+    if (value < fx->paramMin(param)) value = fx->paramMin(param);
+    if (value > fx->paramMax(param)) value = fx->paramMax(param);
+    fx->setParam(param, value);
 }
 
 const char* EffectChain::getParamName(uint8_t slot, uint8_t param) const {
@@ -83,6 +102,13 @@ const char* EffectChain::getEffectShortName(uint8_t slot) const {
     return kShortNames[t];
 }
 
+const char* EffectChain::getEffectLongName(uint8_t slot) const {
+    if (slot >= CHAIN_LENGTH) return "None";
+    EffectType t = _slots[slot]->type();
+    if (t >= FX_COUNT) return "None";
+    return kLongNames[t];
+}
+
 uint8_t EffectChain::totalParamCount() const {
     uint8_t total = 0;
     for (int i = 0; i < CHAIN_LENGTH; i++)
@@ -113,7 +139,14 @@ void EffectChain::_assignSlot(uint8_t idx, EffectType t, const int32_t params[MA
         return;
     }
     fx->reset();
-    for (uint8_t p = 0; p < fx->paramCount() && p < MAX_PARAMS; p++)
-        fx->setParam(p, params[p]);
+    if (params) {
+        // Values coming from flash may be stale/corrupt — clamp to legal range
+        for (uint8_t p = 0; p < fx->paramCount() && p < MAX_PARAMS; p++) {
+            int32_t v = params[p];
+            if (v < fx->paramMin(p)) v = fx->paramMin(p);
+            if (v > fx->paramMax(p)) v = fx->paramMax(p);
+            fx->setParam(p, v);
+        }
+    }
     _slots[idx] = fx;
 }
